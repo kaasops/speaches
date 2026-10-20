@@ -1,0 +1,98 @@
+name: docker-build-push-fork
+
+on:
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: Image variant to build
+        type: choice
+        default: cuda
+        options:
+          - cuda
+          - cuda-12.6.3
+          - cuda-12.4.1
+          - cpu
+      platforms:
+        description: Target platforms (multi-arch builds are slow due to QEMU emulation)
+        type: choice
+        default: linux/amd64
+        options:
+          - linux/amd64
+          - linux/amd64,linux/arm64
+          - linux/arm64
+      extra-tag:
+        description: Additional image tag, e.g. v2026.10.20 (optional)
+        type: string
+        required: false
+
+# Unlike docker-build-and-push.yaml, which targets ghcr.io/speaches-ai/speaches,
+# this workflow builds in the fork's own runners and pushes to the fork's
+# own GHCR namespace (ghcr.io/<owner>/<repo>).
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+  FULL_IMAGE_NAME: ghcr.io/${{ github.repository }}
+
+concurrency:
+  group: docker-build-push-fork-${{ inputs.variant }}
+  cancel-in-progress: false
+
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - id: variant
+        run: |
+          case "$VARIANT" in
+            cuda) base_image=nvidia/cuda:12.9.0-base-ubuntu24.04; tag_suffix=-cuda ;;
+            cuda-12.6.3) base_image=nvidia/cuda:12.6.3-base-ubuntu24.04; tag_suffix=-cuda-12.6.3 ;;
+            cuda-12.4.1) base_image=nvidia/cuda:12.4.1-base-ubuntu22.04; tag_suffix=-cuda-12.4.1 ;;
+            cpu) base_image=ubuntu:24.04; tag_suffix=-cpu ;;
+            *) echo "Unknown variant: $VARIANT" >&2; exit 1 ;;
+          esac
+          echo "base-image=$base_image" >> "$GITHUB_OUTPUT"
+          echo "tag-suffix=$tag_suffix" >> "$GITHUB_OUTPUT"
+        env:
+          VARIANT: ${{ inputs.variant }}
+
+      - uses: actions/checkout@v5
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.FULL_IMAGE_NAME }}
+          tags: |
+            type=raw,value=latest,suffix=${{ steps.variant.outputs.tag-suffix }}
+            type=sha,suffix=${{ steps.variant.outputs.tag-suffix }}
+            type=raw,value=${{ github.ref_name }},suffix=${{ steps.variant.outputs.tag-suffix }}
+            type=raw,value=${{ inputs.extra-tag }},suffix=${{ steps.variant.outputs.tag-suffix }},enable=${{ inputs.extra-tag != '' }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          build-args: |
+            BASE_IMAGE=${{ steps.variant.outputs.base-image }}
+          push: true
+          platforms: ${{ inputs.platforms }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=registry,ref=${{ env.FULL_IMAGE_NAME }}:buildcache${{ steps.variant.outputs.tag-suffix }}
+          cache-to: type=registry,ref=${{ env.FULL_IMAGE_NAME }}:buildcache${{ steps.variant.outputs.tag-suffix }},mode=max

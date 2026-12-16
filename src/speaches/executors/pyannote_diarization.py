@@ -26,6 +26,10 @@ hf_model_filter = HfModelFilter(
     tags={"pyannote"},
 )
 
+# The model's default of 32 makes a single embedding call peak at ~10 GiB of GPU memory, 4 keeps it under 1 GiB.
+# See https://github.com/pyannote/pyannote-audio/issues/1963
+EMBEDDING_BATCH_SIZE = 4
+
 logger = logging.getLogger(__name__)
 
 
@@ -79,6 +83,7 @@ class PyannoteDiarizationModelManager(BaseModelManager["Pipeline"]):
         logger.info(f"Loading pyannote diarization pipeline: {model_id}")
         pipeline = Pipeline.from_pretrained(model_id)
         assert pipeline is not None, f"Failed to load pyannote diarization pipeline for model '{model_id}'"
+        pipeline.embedding_batch_size = EMBEDDING_BATCH_SIZE
         if torch.cuda.is_available():
             logger.info("CUDA available, moving diarization pipeline to GPU")
             pipeline.to(torch.device("cuda"))

@@ -10,6 +10,7 @@ import torch
 
 from speaches.api_types import Model
 from speaches.executors.shared.base_model_manager import BaseModelManager
+from speaches.executors.shared.cuda_memory import release_cuda_cache
 from speaches.executors.shared.handler_protocol import SpeakerEmbeddingRequest, SpeakerEmbeddingResponse
 from speaches.hf_utils import (
     HfModelFilter,
@@ -85,7 +86,7 @@ class WespeakerSpeakerEmbeddingModelManager(BaseModelManager):
 
     @traced()
     def handle_speaker_embedding_request(self, request: SpeakerEmbeddingRequest, **_kwargs) -> SpeakerEmbeddingResponse:
-        with self.load_model(request.model_id) as inference:
+        with release_cuda_cache(), self.load_model(request.model_id) as inference:
             waveform = torch.from_numpy(request.audio.data).unsqueeze(0).float()
             embedding = np.asarray(inference({"waveform": waveform, "sample_rate": request.audio.sample_rate}))
             if embedding.ndim == 2:

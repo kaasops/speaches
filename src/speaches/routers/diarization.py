@@ -13,6 +13,7 @@ import torch
 from speaches.audio import Audio
 from speaches.dependencies import AudioFileDependency, ExecutorRegistryDependency
 from speaches.diarization import KnownSpeaker
+from speaches.executors.shared.cuda_memory import release_cuda_cache
 from speaches.model_aliases import ModelId
 from speaches.routers.utils import find_executor_for_model_or_raise, get_model_card_data_or_raise
 from speaches.utils import parse_data_url_to_audio
@@ -126,7 +127,7 @@ def diarize_audio(
     model_card_data = get_model_card_data_or_raise(model)
     executor = find_executor_for_model_or_raise(model, model_card_data, executor_registry.diarization)
 
-    with executor.model_manager.load_model(model) as pipeline:
+    with release_cuda_cache(), executor.model_manager.load_model(model) as pipeline:
         waveform = torch.from_numpy(audio.data).unsqueeze(0).float()
         diarization = pipeline({"waveform": waveform, "sample_rate": audio.sample_rate})
         assert isinstance(diarization, DiarizeOutput), f"Expected DiarizeOutput, got {type(diarization)}"
